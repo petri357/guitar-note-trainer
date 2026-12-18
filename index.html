@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0e1116">
+<title>String Notes Trainer (Listen)</title>
+<meta name="claude:search" content="A phone-friendly guitar note trainer. Tap the E, A or D string button and random notes that exist on that string flash up in huge bold letters, one after another. A pitch graph shows how sharp or flat each played note is. A rotary dial sets how long each note stays on screen and a switch toggles natural-only or chromatic notes. It can listen through the microphone and flash green or red depending on whether you play the right note. Dark minimal look; like a flashcard or fretboard memorisation drill.">
+<style>
+:root{--bg:#0e1116;--panel:#171c24;--line:#262d38;--text:#f4f6f9;--dim:#8a94a3;--accent:#ffb02e;color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Rounded","SF Pro Display",system-ui,sans-serif;-webkit-user-select:none;user-select:none;overscroll-behavior:none;touch-action:manipulation}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.display{transition:background .12s,border-color .12s}
+body{transition:background .1s}body.ok{background:#11351f}body.bad{background:#3b1416}
+.display.ok{background:#11351f;border-color:#2ecc71;box-shadow:0 0 0 2px #2ecc71 inset}
+.display.bad{background:#3b1416;border-color:#ff4d4f;box-shadow:0 0 0 2px #ff4d4f inset}
+.display.ok .note{color:#6dff9d}.display.bad .note{color:#ff8587}
+.viz{width:100%;height:min(120px,16dvh);display:block;flex:none;background:var(--panel);border:1px solid var(--line);border-radius:22px}
+.note:not(.idle){font-size:min(40vw,26dvh,240px)}
+.row{display:flex;gap:12px}.row .listen{flex:1}
+.display{cursor:pointer}
+.display.paused .note,.display.paused .alt{opacity:.35}
+.display.paused .tag{color:var(--accent)}
+.listen{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-weight:800;font-size:17px;height:52px;border-radius:18px;display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer}
+.listen .dot{width:12px;height:12px;border-radius:50%;background:var(--dim)}
+.listen.on{border-color:#2ecc71}.listen.on .dot{background:#2ecc71;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.35}}
+</style>
+</head>
+<body>
+<main id="app">
+<style>
+#app{height:100dvh;display:flex;flex-direction:column;padding:max(env(safe-area-inset-top),14px) max(env(safe-area-inset-right),16px) max(env(safe-area-inset-bottom),16px) max(env(safe-area-inset-left),16px);gap:14px;max-width:560px;margin:0 auto}
+.display{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--panel);border:1px solid var(--line);border-radius:28px;position:relative;overflow:hidden}
+.tag{position:absolute;top:18px;left:0;right:0;text-align:center;font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);font-weight:600}
+.note{font-weight:900;font-size:min(46vw,260px);line-height:1;letter-spacing:-.04em;display:flex;align-items:flex-start}
+.note .acc{font-size:.5em;margin-top:.08em;margin-left:.02em;color:var(--accent)}
+.note.idle{font-size:30px;letter-spacing:0;color:var(--dim);font-weight:700;text-align:center;padding:0 24px}
+.alt{height:28px;margin-top:6px;font-size:20px;color:var(--dim);font-weight:700}
+.bar{position:absolute;left:0;bottom:0;height:6px;width:100%;background:var(--accent);transform-origin:left;transform:scaleX(0)}
+.pop{animation:pop .18s ease-out}
+@keyframes pop{from{transform:scale(.9);opacity:.3}to{transform:none;opacity:1}}
+</style>
+<section class="display" aria-live="polite">
+  <div class="tag" id="tag">Choose a string</div>
+  <div class="note idle" id="note">Tap E, A or D to begin</div>
+  <div class="alt" id="alt"></div>
+  <div class="bar" id="bar"></div>
+</section>
+
+<canvas class="viz" id="viz" aria-label="Pitch accuracy graph"></canvas>
+
+<style>
+.strings{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.sbtn{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:22px;height:84px;font:inherit;font-size:40px;font-weight:900;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;transition:transform .08s,background .15s}
+.sbtn small{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:600;margin-top:-2px}
+.sbtn:active{transform:scale(.96)}
+.sbtn.on{background:var(--accent);border-color:var(--accent);color:#1b1200}
+.sbtn.on small{color:#4a3300}
+</style>
+<section class="strings" aria-label="Choose string">
+  <button class="sbtn" data-s="E">E<small>low · 6th</small></button>
+  <button class="sbtn" data-s="A">A<small>5th</small></button>
+  <button class="sbtn" data-s="D">D<small>4th</small></button>
+</section>
+
+<div class="row">
+  <button class="listen" id="listen"><span class="dot"></span><span id="ltxt">Listen with microphone</span></button>
+</div>
+
+<style>
+.ctrl{display:flex;align-items:center;gap:18px;background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:12px 18px}
+.dialwrap{display:flex;align-items:center;gap:12px}
+#dial{width:96px;height:96px;touch-action:none;cursor:grab;outline:none;flex:none}
+#dial:focus-visible .knob{stroke:var(--accent)}
+.val{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+.val span{font-size:14px;color:var(--dim);margin-left:2px}
+.lbl{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:600;margin-bottom:6px}
+.seg{margin-left:auto;display:flex;flex-direction:column;gap:6px;flex:1;max-width:150px}
+.seg .opts{display:grid;grid-template-columns:1fr;gap:6px}
+.seg button{appearance:none;border:1px solid var(--line);background:transparent;color:var(--dim);font:inherit;font-weight:700;font-size:15px;border-radius:14px;height:40px;cursor:pointer}
+.seg button.on{background:var(--text);color:#0e1116;border-color:var(--text)}
+</style>
+<section class="ctrl">
+  <div class="dialwrap">
+    <svg id="dial" viewBox="0 0 100 100" role="slider" tabindex="0" aria-label="Seconds per note" aria-valuemin="1" aria-valuemax="10">
+      <path id="trk" fill="none" stroke="#262d38" stroke-width="7" stroke-linecap="round"/>
+      <path id="arc" fill="none" stroke="#ffb02e" stroke-width="7" stroke-linecap="round"/>
+      <circle class="knob" cx="50" cy="50" r="27" fill="#0e1116" stroke="#2f3846" stroke-width="2"/>
+      <line id="ptr" x1="50" y1="50" x2="50" y2="29" stroke="#f4f6f9" stroke-width="5" stroke-linecap="round"/>
+    </svg>
+    <div><div class="lbl">Show note for</div><div class="val"><b id="secs">3.0</b><span>sec</span></div></div>
+  </div>
+  <div class="seg">
+    <div class="lbl" style="margin:0">Notes</div>
+    <div class="opts">
+      <button id="mNat" class="on">Natural</button>
+      <button id="mChr">Chromatic</button>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+// Monophonic pitch detection (McLeod-style normalised autocorrelation).
+// buf: Float32Array of samples, sr: sample rate. Returns frequency in Hz or -1.
+function detectPitch(buf, sr) {
+  var n = buf.length, sum = 0, i, tau;
+  for (i = 0; i < n; i++) sum += buf[i] * buf[i];
+  if (Math.sqrt(sum / n) < 0.012) return -1;           // too quiet
+
+  var maxLag = Math.min(Math.ceil(sr / 70), (n >> 1) - 1);
+  var W = n - maxLag;
+  var nsdf = new Float32Array(maxLag + 2);
+  for (tau = 1; tau <= maxLag; tau++) {
+    var acf = 0, m = 0;
+    for (i = 0; i < W; i++) {
+      var a = buf[i], b = buf[i + tau];
+      acf += a * b; m += a * a + b * b;
+    }
+    nsdf[tau] = m > 0 ? 2 * acf / m : 0;
+  }
+
+  // collect the highest peak of each positive lobe, skipping the zero-lag lobe
+  tau = 1;
+  while (tau < maxLag && nsdf[tau] > 0) tau++;
+  var peaks = [], best = 0;
+  while (tau < maxLag) {
+    while (tau < maxLag && nsdf[tau] <= 0) tau++;
+    var pk = -1, pv = 0;
+    while (tau < maxLag && nsdf[tau] > 0) {
+      if (nsdf[tau] > pv) { pv = nsdf[tau]; pk = tau; }
+      tau++;
+    }
+    if (pk > 0) { peaks.push([pk, pv]); if (pv > best) best = pv; }
+  }
+  if (!peaks.length || best < 0.6) return -1;          // not clearly pitched
+  var chosen = null;
+  for (i = 0; i < peaks.length; i++) {
+    if (peaks[i][1] >= 0.9 * best) { chosen = peaks[i]; break; }
+  }
+  var t = chosen[0], y0 = nsdf[t - 1], y1 = nsdf[t], y2 = nsdf[t + 1];
+  var d = y0 - 2 * y1 + y2;
+  var shift = d !== 0 ? 0.5 * (y0 - y2) / d : 0;
+  return sr / (t + shift);
+}
+
+(function(){
+  var SHARP=["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
+  var FLAT =["C","D♭","D","E♭","E","F","G♭","G","A♭","A","B♭","B"];
+  var OPEN={E:4,A:9,D:2};
+  var NAT=[0,2,4,5,7,9,11];
+  var MIN=1,MAX=10,STEP=0.5,A0=-135,A1=135;
+
+  var st={string:null,chromatic:false,secs:3,last:-1,start:0};
+  try{var s=JSON.parse(localStorage.getItem("stringNotes")||"{}");
+    if(typeof s.secs==="number")st.secs=Math.min(MAX,Math.max(MIN,s.secs));
+    if(typeof s.chromatic==="boolean")st.chromatic=s.chromatic;}catch(e){}
+  function save(){try{localStorage.setItem("stringNotes",JSON.stringify({secs:st.secs,chromatic:st.chromatic}))}catch(e){}}
+
+  var $=function(i){return document.getElementById(i)};
+  var noteEl=$("note"),altEl=$("alt"),tagEl=$("tag"),bar=$("bar");
+
+  // Pitch classes found on frets 0-12 of the string
+  function pool(str){
+    var set={};
+    for(var f=0;f<=12;f++){var pc=(OPEN[str]+f)%12;
+      if(st.chromatic||NAT.indexOf(pc)>-1)set[pc]=1;}
+    return Object.keys(set).map(Number);
+  }
+  function nextNote(){
+    var p=pool(st.string).filter(function(n){return n!==st.last});
+    var pc=p[Math.floor(Math.random()*p.length)];
+    ignorePc=heardPc>=0?heardPc:st.last;st.last=pc;
+    var name=SHARP[pc];
+    noteEl.className="note pop";
+    noteEl.innerHTML=name.length>1?name[0]+'<span class="acc">'+name[1]+'</span>':name;
+    curAlt=FLAT[pc]!==name?"or "+FLAT[pc]:"";altEl.textContent=curAlt;
+    st.start=performance.now();
+    setFb("");lock=0;heardPc=-1;stable=0;hist.length=0;lastSig=-1e9;
+    void noteEl.offsetWidth;
+  }
+
+  var lastT=0;
+  function loop(t){
+    if(!st.string)return;
+    var dt=lastT?t-lastT:0;lastT=t;
+    if(st.paused){            // freeze the note, timer and judging; the graph keeps moving
+      st.start+=dt;if(lock)lock+=dt;
+      if(listening&&analyser&&(++frame%3===0))checkMic(t);
+      raf=requestAnimationFrame(loop);return;
+    }
+    var el=(t-st.start)/1000;
+    if(lock){ if(t>=lock){nextNote();el=0} else el=0; }
+    else{
+      if(listening&&analyser&&(++frame%3===0))checkMic(t);
+      if(!lock&&el>=st.secs){nextNote();el=0}
+    }
+    bar.style.transform="scaleX("+Math.min(1,el/st.secs)+")";
+    raf=requestAnimationFrame(loop);
+  }
+  var raf=0,ignorePc=-1;
+  var dispEl=document.querySelector(".display");
+  function setPaused(p){
+    st.paused=p;dispEl.classList.toggle("paused",p);
+    if(st.string)tagEl.textContent=st.string+" string"+(p?" \u00B7 paused \u2014 tap to resume":"");
+    heardPc=-1;stable=0;
+  }
+  dispEl.addEventListener("click",function(){if(st.string)setPaused(!st.paused)});
+  function begin(str){
+    cancelAnimationFrame(raf);
+    st.string=str;st.last=-1;ignorePc=-1;lastT=0;setPaused(false);
+    document.querySelectorAll(".sbtn").forEach(function(b){b.classList.toggle("on",b.dataset.s===str)});
+    if(!str){
+      noteEl.className="note idle";noteEl.textContent="Tap E, A or D to begin";
+      altEl.textContent="";tagEl.textContent="Choose a string";bar.style.transform="scaleX(0)";return;
+    }
+    tagEl.textContent=str+" string";
+    nextNote();
+    raf=requestAnimationFrame(loop);
+  }
+  document.querySelectorAll(".sbtn").forEach(function(b){
+    b.addEventListener("click",function(){begin(st.string===b.dataset.s?null:b.dataset.s)});
+  });
+
+  function setMode(chr){
+    st.chromatic=chr;
+    $("mChr").classList.toggle("on",chr);$("mNat").classList.toggle("on",!chr);
+    save();
+    if(st.string){st.last=-1;nextNote()}
+  }
+  $("mNat").onclick=function(){setMode(false)};
+  $("mChr").onclick=function(){setMode(true)};
+
+  // ---- Dial ----
+  function pt(a,r){var x=a*Math.PI/180;return [50+r*Math.sin(x),50-r*Math.cos(x)]}
+  function arc(a0,a1){var p=pt(a0,42),q=pt(a1,42);
+    return "M"+p[0]+" "+p[1]+" A42 42 0 "+(a1-a0>180?1:0)+" 1 "+q[0]+" "+q[1]}
+  $("trk").setAttribute("d",arc(A0,A1));
+  function drawDial(){
+    var a=A0+(st.secs-MIN)/(MAX-MIN)*(A1-A0);
+    $("arc").setAttribute("d",arc(A0,Math.max(a,A0+0.01)));
+    $("ptr").setAttribute("transform","rotate("+a+" 50 50)");
+    $("secs").textContent=st.secs.toFixed(1);
+    var d=$("dial");d.setAttribute("aria-valuenow",st.secs);d.setAttribute("aria-valuetext",st.secs.toFixed(1)+" seconds");
+  }
+  function setSecs(v){
+    v=Math.round(v/STEP)*STEP;v=Math.min(MAX,Math.max(MIN,v));
+    if(v!==st.secs){st.secs=v;drawDial();save();
+      if(navigator.vibrate)try{navigator.vibrate(4)}catch(e){}}
+  }
+  var dial=$("dial"),drag=false;
+  function fromPointer(e){
+    var r=dial.getBoundingClientRect();
+    var dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);
+    var a=Math.atan2(dx,-dy)*180/Math.PI; // 0 = up, clockwise positive
+    if(a>A1)a=a>(A1+(360-(A1-A0))/2)?A0:A1;   // dead zone at the bottom snaps to nearer end
+    if(a<A0)a=a<-(A1+(360-(A1-A0))/2)?A1:A0;
+    setSecs(MIN+(a-A0)/(A1-A0)*(MAX-MIN));
+  }
+  dial.addEventListener("pointerdown",function(e){drag=true;dial.setPointerCapture(e.pointerId);fromPointer(e);e.preventDefault()});
+  dial.addEventListener("pointermove",function(e){if(drag)fromPointer(e)});
+  ["pointerup","pointercancel"].forEach(function(n){dial.addEventListener(n,function(){drag=false})});
+  dial.addEventListener("keydown",function(e){
+    if(e.key==="ArrowRight"||e.key==="ArrowUp"){setSecs(st.secs+STEP);e.preventDefault()}
+    if(e.key==="ArrowLeft"||e.key==="ArrowDown"){setSecs(st.secs-STEP);e.preventDefault()}
+  });
+
+
+
+  // ---- Pitch graph ----
+  var cv=$("viz"),cx=cv.getContext("2d"),vw=0,vh=0,hist=[],lastDev=0,lastSig=-1e9,sm=0;
+  var RANGE=100,WINDOW=2500;
+  function sizeViz(){
+    var r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1;
+    if(!r.width)return;
+    vw=r.width;vh=r.height;cv.width=Math.round(vw*d);cv.height=Math.round(vh*d);cx.setTransform(d,0,0,d,0,0);
+  }
+  window.addEventListener("resize",sizeViz);
+  (function vizFrame(t){drawViz(t);requestAnimationFrame(vizFrame)})(performance.now());
+  function vx(dev){var c=Math.max(-RANGE,Math.min(RANGE,dev));return vw/2+c/RANGE*(vw/2-16)}
+  function devColor(d){var a=Math.abs(d);return a<=12?"#6dff9d":a<=35?"#ffb02e":"#ff8587"}
+  function drawViz(t){
+    if(!vw)sizeViz();
+    if(!vw)return;
+    cx.clearRect(0,0,vw,vh);
+    var mid=vw/2,headY=vh-16;
+    // in-tune zone and +-50 cent guides
+    cx.fillStyle="rgba(109,255,157,.10)";cx.fillRect(vx(-12),0,vx(12)-vx(-12),vh);
+    cx.strokeStyle="rgba(255,255,255,.12)";cx.lineWidth=1;cx.setLineDash([4,5]);
+    [50,-50].forEach(function(c){cx.beginPath();cx.moveTo(vx(c),0);cx.lineTo(vx(c),vh);cx.stroke()});
+    cx.setLineDash([]);
+    // target note on the centre line
+    cx.textAlign="center";cx.textBaseline="middle";cx.fillStyle="rgba(255,255,255,.09)";
+    cx.font="900 "+Math.round(vh*.8)+"px -apple-system,system-ui,sans-serif";
+    if(st.last>=0)cx.fillText(SHARP[st.last],mid,vh/2+2);
+    cx.strokeStyle="rgba(255,255,255,.55)";cx.lineWidth=1.5;
+    cx.beginPath();cx.moveTo(mid,0);cx.lineTo(mid,vh);cx.stroke();
+    // labels: flat on the left, sharp on the right
+    cx.font="600 11px -apple-system,system-ui,sans-serif";cx.fillStyle="#8a94a3";cx.textBaseline="top";
+    cx.textAlign="left";cx.fillText("\u266D flat",8,6);
+    cx.textAlign="right";cx.fillText("sharp \u266F",vw-8,6);
+    var hint=st.last<0?"Pick a string to start":(!listening?"Tap Listen to use the mic":"");
+    if(hint){cx.textAlign="center";cx.fillText(hint,mid,6)}
+    // trail: newest at the bottom, older readings drift upwards and fade
+    var active=t-lastSig<250;
+    if(active)sm+=(lastDev-sm)*0.4;
+    hist.push({t:t,v:active?sm:null});
+    while(hist.length&&t-hist[0].t>WINDOW)hist.shift();
+    cx.lineWidth=3.5;cx.lineCap="round";
+    for(var i=1;i<hist.length;i++){
+      var p=hist[i-1],q=hist[i];
+      if(p.v===null||q.v===null)continue;
+      var y1=headY-(t-p.t)/WINDOW*(headY-10),y2=headY-(t-q.t)/WINDOW*(headY-10);
+      cx.globalAlpha=Math.max(.08,1-(t-q.t)/WINDOW);
+      cx.strokeStyle=devColor(q.v);
+      cx.beginPath();cx.moveTo(vx(p.v),y1);cx.lineTo(vx(q.v),y2);cx.stroke();
+    }
+    cx.globalAlpha=1;
+    // live dot + readout
+    if(active){
+      var col=devColor(sm);
+      cx.shadowColor=col;cx.shadowBlur=14;cx.fillStyle=col;
+      cx.beginPath();cx.arc(vx(sm),headY,7,0,6.2832);cx.fill();cx.shadowBlur=0;
+      var c=Math.round(lastDev),txt=Math.abs(c)<=5?"in tune":(c>0?"+":"")+c+"\u00A2 "+(c>0?"sharp":"flat");
+      if(Math.abs(c)>=100)txt=c>0?"way sharp":"way flat";
+      cx.fillStyle=col;cx.textAlign="center";cx.textBaseline="top";cx.font="700 13px -apple-system,system-ui,sans-serif";
+      cx.fillText(txt,mid,5);
+    }
+  }
+
+  // ---- Microphone listening ----
+  var listening=false,ctx=null,analyser=null,stream=null,mbuf=null,frame=0;
+  var lock=0,heardPc=-1,stable=0,fbTimer=0;
+  var displayEl=document.querySelector(".display");
+  function setFb(c){document.body.classList.toggle("ok",c==="ok");document.body.classList.toggle("bad",c==="bad");displayEl.classList.toggle("ok",c==="ok");displayEl.classList.toggle("bad",c==="bad")}
+  function checkMic(t){
+    analyser.getFloatTimeDomainData(mbuf);
+    var f=detectPitch(mbuf,ctx.sampleRate);
+    if(f<0||f>450){ // silence or out of range
+      ignorePc=-1;
+      if(heardPc!==-1){ heardPc=-1;stable=0; if(!lock){setFb("");altEl.textContent=curAlt} }
+      return;
+    }
+    var midi=Math.round(69+12*Math.log2(f/440)), pc=((midi%12)+12)%12;
+    if(pc!==ignorePc&&st.last>=0){   // cents away from the target note (any octave)
+      var x=1200*Math.log2(f/440)-(st.last-9)*100;
+      lastDev=(((x+600)%1200)+1200)%1200-600; lastSig=t;
+    }
+    if(st.paused)return;
+    if(pc===heardPc)stable++;else{heardPc=pc;stable=1}
+    if(pc===ignorePc)return;                  // previous note still ringing
+    if(pc===st.last){
+      if(stable<2)return;
+      setFb("ok"); altEl.textContent="Correct!"; lock=t+1000;      // green for 1 second
+    }else{
+      if(stable<3)return;                     // wait a little longer to skip pluck noise
+      setFb("bad"); altEl.textContent="You played "+SHARP[pc]; lock=t+500;   // red for half a second
+    }
+  }
+  var curAlt="";
+  var listenBtn=$("listen"),ltxt=$("ltxt");
+  function stopMic(){
+    listening=false;listenBtn.classList.remove("on");displayEl.classList.remove("live");ltxt.textContent="Listen with microphone";
+    if(stream)stream.getTracks().forEach(function(tr){tr.stop()});
+    if(ctx)try{ctx.close()}catch(e){}
+    stream=ctx=analyser=null;setFb("");lock=0;
+  }
+  listenBtn.addEventListener("click",function(){
+    if(listening){stopMic();return}
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+      tagEl.textContent="Mic unavailable — open this page over https in Safari";return}
+    var AC=window.AudioContext||window.webkitAudioContext;
+    ctx=new AC(); if(ctx.resume)ctx.resume();
+    navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})
+      .then(function(s){
+        stream=s;var src=ctx.createMediaStreamSource(s);
+        analyser=ctx.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=0;
+        src.connect(analyser);mbuf=new Float32Array(analyser.fftSize);
+        listening=true;listenBtn.classList.add("on");displayEl.classList.add("live");requestAnimationFrame(sizeViz);ltxt.textContent="Listening… tap to stop";
+      })
+      .catch(function(){
+        try{ctx.close()}catch(e){} ctx=null;
+        tagEl.textContent="Microphone blocked — allow it in Safari settings";
+      });
+  });
+
+  drawDial();
+  $("mChr").classList.toggle("on",st.chromatic);$("mNat").classList.toggle("on",!st.chromatic);
+})();
+</script>
+</body>
+</html>
